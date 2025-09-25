@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Image Jigsaw Puzzle</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #1a202c; /* Dark background */
+            color: #e2e8f0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+            min-height: 100vh;
+            padding: 1rem;
+        }
+
+        .container {
+            max-width: 48rem;
+            width: 100%;
+            background-color: #2d3748;
+            padding: 2rem;
+            border-radius: 1rem;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+
+        .controls {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 1.5rem;
+            margin-bottom: 1.5rem;
+        }
+
+        .btn-group {
+            display: flex;
+            gap: 1rem;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+
+        canvas {
+            border: 2px solid #4a5568;
+            border-radius: 0.75rem;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            cursor: grab;
+            background-color: #4a5568;
+            touch-action: none;
+            max-width: 100%; /* Ensure canvas is responsive */
+            height: auto;
+        }
+        
+        canvas.dragging {
+            cursor: grabbing;
+        }
+
+        .file-input-wrapper {
+            position: relative;
+            overflow: hidden;
+            display: inline-block;
+            border-radius: 9999px;
+        }
+        .file-input-wrapper input[type=file] {
+            font-size: 100px;
+            position: absolute;
+            left: 0;
+            top: 0;
+            opacity: 0;
+            cursor: pointer;
+        }
+        .file-input-wrapper .btn {
+            background-color: #48bb78; /* green-500 */
+        }
+
+        .btn {
+            padding: 0.75rem 1.5rem;
+            font-weight: 700;
+            color: white;
+            border-radius: 9999px;
+            transition: all 0.2s ease-in-out;
+            cursor: pointer;
+        }
+        .btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+        }
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        #shuffle-btn {
+            background-color: #e53e3e; /* red-600 */
+        }
+        #shuffle-btn:hover:enabled {
+            background-color: #c53030; /* red-800 */
+        }
+
+        #pieces-select {
+            background-color: #4a5568;
+            color: white;
+            padding: 0.5rem 1rem;
+            border-radius: 0.5rem;
+            border: 1px solid #718096;
+            transition: all 0.2s ease-in-out;
+        }
+
+        .message {
+            margin-top: 1.5rem;
+            font-size: 1.5rem;
+            font-weight: 600;
+            text-align: center;
+            min-height: 2rem;
+            color: #48bb78; /* green-500 */
+        }
+    </style>
+</head>
+<body class="p-4">
+    <div class="container">
+        <h1 class="text-3xl sm:text-4xl font-extrabold mb-4 text-center">Image Jigsaw Puzzle</h1>
+        <p class="text-gray-400 mb-6 text-center">Upload an image and solve the puzzle!</p>
+
+        <div class="controls">
+            <div class="file-input-wrapper">
+                <button class="btn btn-upload">Upload Image</button>
+                <input type="file" id="image-upload" accept="image/*">
+            </div>
+            <div>
+                <label for="pieces-select" class="text-gray-400">Pieces:</label>
+                <select id="pieces-select">
+                    <option value="9">9 (3x3)</option>
+                    <option value="16">16 (4x4)</option>
+                    <option value="25">25 (5x5)</option>
+                    <option value="36">36 (6x6)</option>
+                </select>
+            </div>
+            <button id="shuffle-btn" class="btn" disabled>Shuffle</button>
+        </div>
+        
+        <canvas id="puzzle-canvas"></canvas>
+
+        <div id="message" class="message"></div>
+    </div>
+
+    <script>
+        // --- Global Variables and Constants ---
+        const canvas = document.getElementById('puzzle-canvas');
+        const ctx = canvas.getContext('2d');
+        const imageUpload = document.getElementById('image-upload');
+        const shuffleBtn = document.getElementById('shuffle-btn');
+        const piecesSelect = document.getElementById('pieces-select');
+        const messageDiv = document.getElementById('message');
+
+        let TILE_ROWS = 3;
+        let TILE_COLS = 3;
+
+        let originalImage = new Image();
+        let tiles = [];
+        let emptyTile = null;
+        let isImageLoaded = false;
+        let isPuzzleSolved = true;
+        
+        let draggedTile = null;
+        let startDragX = 0;
+        let startDragY = 0;
+        let dragging = false;
+
+        // --- Helper Functions ---
+        
+        // Checks if a puzzle configuration is solvable based on the number of inversions.
+        // For a grid with an odd number of columns, solvability depends on an even number of inversions.
+        const isSolvable = (arr) => {
+            let inversions = 0;
+            const size = TILE_ROWS * TILE_COLS;
+            const flatArr = arr.map(tile => tile.id).filter(id => id !== size - 1); // Exclude the empty tile
+
+            for (let i = 0; i < flatArr.length - 1; i++) {
+                for (let j = i + 1; j < flatArr.length; j++) {
+                    if (flatArr[i] > flatArr[j]) {
+                        inversions++;
+                    }
+                }
+            }
+            return inversions % 2 === 0;
+        };
+
+        // Draw the puzzle tiles on the canvas
+        const drawTiles = () => {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = '#4a5568';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Draw each tile from its current position
+            tiles.forEach(tile => {
+                if (tile !== emptyTile) {
+                    ctx.drawImage(
+                        originalImage,
+                        tile.originalX, tile.originalY, tile.width, tile.height, // Source rectangle
+                        tile.currentX, tile.currentY, tile.width, tile.height     // Destination rectangle
+                    );
+                }
+            });
+        };
+
+        // Initialize the puzzle from a loaded image
+        const initializePuzzle = () => {
+            // Set canvas dimensions to match the image, scaled down to fit the screen
+            const maxWidth = Math.min(originalImage.width, 600);
+            const ratio = originalImage.height / originalImage.width;
+            canvas.width = maxWidth;
+            canvas.height = maxWidth * ratio;
+            
+            const tileWidth = canvas.width / TILE_COLS;
+            const tileHeight = canvas.height / TILE_ROWS;
+            
+            tiles = [];
+            isPuzzleSolved = true;
+
+            // Create the tiles and their properties
+            for (let i = 0; i < TILE_ROWS; i++) {
+                for (let j = 0; j < TILE_COLS; j++) {
+                    const tile = {
+                        originalX: j * (originalImage.width / TILE_COLS),
+                        originalY: i * (originalImage.height / TILE_ROWS),
+                        currentX: j * tileWidth,
+                        currentY: i * tileHeight,
+                        width: tileWidth,
+                        height: tileHeight,
+                        id: i * TILE_COLS + j // Unique ID for each tile
+                    };
+                    tiles.push(tile);
+                }
+            }
+
+            // The last tile is the empty tile
+            emptyTile = tiles[tiles.length - 1];
+
+            drawTiles();
+            if (isImageLoaded) {
+                 shuffleBtn.disabled = false;
+            }
+        };
+        
+        // Checks if a tile can be moved to the empty spot
+        const canMoveTile = (tile) => {
+            if (!tile) return false;
+            const tileIndex = tiles.indexOf(tile);
+            const emptyIndex = tiles.indexOf(emptyTile);
+            
+            // Check if tile is adjacent to the empty spot
+            const isAdjacent = Math.abs(tileIndex - emptyIndex) === 1 || Math.abs(tileIndex - emptyIndex) === TILE_COLS;
+            return isAdjacent;
+        };
+        
+        // Swaps a tile with the empty tile
+        const swapTiles = (tile1, tile2) => {
+            const tile1Index = tiles.indexOf(tile1);
+            const tile2Index = tiles.indexOf(tile2);
+            
+            // Swap positions in the array
+            [tiles[tile1Index], tiles[tile2Index]] = [tiles[tile2Index], tiles[tile1Index]];
+
+            // Update currentX/currentY based on new index
+            tiles.forEach((tile, index) => {
+                 const newCol = index % TILE_COLS;
+                 const newRow = Math.floor(index / TILE_COLS);
+                 tile.currentX = newCol * tile.width;
+                 tile.currentY = newRow * tile.height;
+            });
+            
+            checkWin();
+        };
+
+        // Checks if the puzzle is solved by comparing current and original positions
+        const checkWin = () => {
+            isPuzzleSolved = tiles.every((tile, index) => tile.id === index);
+            if (isPuzzleSolved) {
+                messageDiv.textContent = "You Won!";
+                // Draw the empty tile back to complete the image
+                ctx.drawImage(originalImage, emptyTile.originalX, emptyTile.originalY, emptyTile.width, emptyTile.height, emptyTile.currentX, emptyTile.currentY, emptyTile.width, emptyTile.height);
+                shuffleBtn.disabled = true;
+            } else {
+                messageDiv.textContent = "";
+            }
+        };
+
+        // --- Event Handlers ---
+
+        // Image upload event handler
+        imageUpload.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = (event) => {
+                    originalImage.onload = () => {
+                        isImageLoaded = true;
+                        initializePuzzle();
+                    };
+                    originalImage.src = event.target.result;
+                };
+                reader.readAsDataURL(file);
+            }
+        });
+
+        // Pieces select event handler
+        piecesSelect.addEventListener('change', () => {
+            const numPieces = parseInt(piecesSelect.value);
+            TILE_ROWS = Math.sqrt(numPieces);
+            TILE_COLS = TILE_ROWS;
+            if (isImageLoaded) {
+                initializePuzzle();
+            }
+        });
+
+        // Shuffle button event handler
+        shuffleBtn.addEventListener('click', () => {
+            if (!isImageLoaded) return;
+            
+            // Re-initialize the puzzle to a solved state first
+            initializePuzzle();
+
+            // Shuffle the non-empty tiles
+            const nonEmptyTiles = tiles.filter(tile => tile !== emptyTile);
+            
+            // Perform a series of valid moves to shuffle the puzzle
+            for (let i = 0; i < 500; i++) {
+                const neighbors = [];
+                const emptyIndex = tiles.indexOf(emptyTile);
+                const emptyRow = Math.floor(emptyIndex / TILE_COLS);
+                const emptyCol = emptyIndex % TILE_COLS;
+                
+                // Check all four directions
+                const potentialMoves = [
+                    {row: emptyRow - 1, col: emptyCol},
+                    {row: emptyRow + 1, col: emptyCol},
+                    {row: emptyRow, col: emptyCol - 1},
+                    {row: emptyRow, col: emptyCol + 1}
+                ];
+
+                potentialMoves.forEach(move => {
+                    if (move.row >= 0 && move.row < TILE_ROWS && move.col >= 0 && move.col < TILE_COLS) {
+                        const tileIndex = move.row * TILE_COLS + move.col;
+                        neighbors.push(tiles[tileIndex]);
+                    }
+                });
+
+                const randomTile = neighbors[Math.floor(Math.random() * neighbors.length)];
+                swapTiles(randomTile, emptyTile);
+            }
+
+            drawTiles();
+            isPuzzleSolved = false;
+            messageDiv.textContent = "";
+        });
+
+        // --- Drag and Drop Logic ---
+
+        const getEventPos = (e) => {
+            const rect = canvas.getBoundingClientRect();
+            if (e.touches) {
+                return {
+                    x: e.touches[0].clientX - rect.left,
+                    y: e.touches[0].clientY - rect.top
+                };
+            }
+            return {
+                x: e.clientX - rect.left,
+                y: e.clientY - rect.top
+            };
+        };
+
+        const onStart = (e) => {
+            if (isPuzzleSolved || !isImageLoaded) return;
+            
+            const pos = getEventPos(e);
+            
+            // Find the tile that was clicked
+            const tile = tiles.find(t =>
+                pos.x >= t.currentX && pos.x <= t.currentX + t.width &&
+                pos.y >= t.currentY && pos.y <= t.currentY + t.height &&
+                t !== emptyTile
+            );
+            
+            if (tile && canMoveTile(tile)) {
+                draggedTile = tile;
+                startDragX = pos.x;
+                startDragY = pos.y;
+                dragging = true;
+                canvas.classList.add('dragging');
+            }
+        };
+
+        const onMove = (e) => {
+            if (!dragging || !draggedTile) return;
+            
+            const pos = getEventPos(e);
+            
+            const dx = pos.x - startDragX;
+            const dy = pos.y - startDragY;
+            
+            draggedTile.currentX += dx;
+            draggedTile.currentY += dy;
+
+            startDragX = pos.x;
+            startDragY = pos.y;
+            
+            drawTiles();
+        };
+
+        const onEnd = () => {
+            if (!dragging || !draggedTile) return;
+            
+            // Check if the dragged tile is a valid neighbor of the empty tile
+            const emptyTileIndex = tiles.indexOf(emptyTile);
+            const draggedTileIndex = tiles.indexOf(draggedTile);
+            
+            if (canMoveTile(draggedTile)) {
+                swapTiles(draggedTile, emptyTile);
+            } else {
+                 // Reset position if not a valid move
+                 const draggedTilePos = tiles.findIndex(t => t.id === draggedTile.id);
+                 const col = draggedTilePos % TILE_COLS;
+                 const row = Math.floor(draggedTilePos / TILE_COLS);
+                 draggedTile.currentX = col * draggedTile.width;
+                 draggedTile.currentY = row * draggedTile.height;
+            }
+
+            drawTiles();
+            draggedTile = null;
+            dragging = false;
+            canvas.classList.remove('dragging');
+        };
+
+        // Add event listeners for mouse and touch
+        canvas.addEventListener('mousedown', onStart);
+        canvas.addEventListener('mousemove', onMove);
+        canvas.addEventListener('mouseup', onEnd);
+        canvas.addEventListener('mouseleave', onEnd); // To handle cases where the mouse leaves the canvas
+
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            onStart(e);
+        }, { passive: false });
+        canvas.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            onMove(e);
+        }, { passive: false });
+        canvas.addEventListener('touchend', onEnd);
+
+
+        // Initial state
+        messageDiv.textContent = "Upload an image to start!";
+    </script>
+</body>
+</html>
+
+
